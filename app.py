@@ -1,5 +1,4 @@
 from flask import Flask, render_template, request, send_from_directory
-import mysql.connector
 import nltk
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
@@ -7,6 +6,8 @@ from Sastrawi.Stemmer.StemmerFactory import StemmerFactory
 from nltk.corpus import stopwords
 import string
 import os
+import PyPDF2
+import pickle
 
 app = Flask(__name__)
 
@@ -16,140 +17,116 @@ nltk.download('stopwords')
 
 factory = StemmerFactory()
 stemmer = factory.create_stemmer()
-# Menggabungkan stopword bahasa Indonesia dan Inggris
 stop_words = set(stopwords.words("indonesian")) | set(stopwords.words("english"))
 
+CACHE_FILE = "index_cache.pkl"
+DOCS_DIR = "documents"
+
 def preprocess(text):
-    """Fungsi pembersihan teks: Case folding, punctuation removal, stemming, & stopword removal."""
-    if not text:
-        return ""
-    text = text.lower()
-    text = text.translate(str.maketrans("", "", string.punctuation))
+    """Fungsi pembersihan teks."""
+    if not text: return ""
+    text = text.lower().translate(str.maketrans("", "", string.punctuation))
     tokens = nltk.word_tokenize(text)
-    # Stemming & menghapus stopword
-    tokens = [stemmer.stem(word) for word in tokens if word not in stop_words]
-    return " ".join(tokens)
+    processed = [stemmer.stem(word) for word in tokens if word not in stop_words]
+    return " ".join(processed)
 
-# --- Koneksi Database (dengan Error Handling) ---
-def get_db_connection():
+def extract_pdf_text(path):
+    """Ekstraksi teks dari PDF."""
+    text = ""
     try:
-        conn = mysql.connector.connect(
-            host="localhost",
-            user="root",
-            password="",
-            database="searche_db",
-            connect_timeout=2
-        )
-        return conn
-    except mysql.connector.Error:
-        return None
+        with open(path, "rb") as f:
+            reader = PyPDF2.PdfReader(f)
+            for page in reader.pages:
+                text += page.extract_text() or ""
+    except: pass
+    return text
 
-# --- Pengambilan Data Terpadu ---
-def load_all_data():
+def build_index():
+    """Membangun cache index agar pencarian instan."""
+    # Jika cache sudah ada, langsung muat
+    if os.path.exists(CACHE_FILE):
+        print("Memuat index dari cache...")
+        with open(CACHE_FILE, 'rb') as f:
+            return pickle.load(f)
+
+    print("Membangun index baru (Proses ini hanya sekali)...")
     all_data = []
     
-    # 1. Ambil dari Database
-    conn = get_db_connection()
-    if conn:
-        try:
-            cursor = conn.cursor(dictionary=True)
-            cursor.execute("SELECT filename, content FROM documents")
-            all_data.extend(cursor.fetchall())
-            cursor.close()
-            conn.close()
-        except:
-            pass
-
-    # 2. Ambil dari Folder Lokal
-    docs_dir = "documents"
-    if not os.path.exists(docs_dir):
-        os.makedirs(docs_dir)
+    if not os.path.exists(DOCS_DIR):
+        os.makedirs(DOCS_DIR)
         
-    for file in os.listdir(docs_dir):
-        if file.endswith(".txt"):
-            try:
-                with open(os.path.join(docs_dir, file), "r", encoding="utf-8") as f:
-                    all_data.append({
-                        "filename": file, 
-                        "content": f.read()
-                    })
-            except:
-                continue
+    for filename in os.listdir(DOCS_DIR):
+        if filename.endswith(".pdf"):
+            print(f"Memproses: {filename}")
+            path = os.path.join(DOCS_DIR, filename)
+            raw_text = extract_pdf_text(path)
+            clean_text = preprocess(raw_text) # Proses berat Sastrawi
+            
+            all_data.append({
+                "filename": filename,
+                "content": raw_text,
+                "clean_content": clean_text
+            })
     
+    # Simpan hasil ke file pkl agar tidak diproses lagi nanti
+    with open(CACHE_FILE, 'wb') as f:
+        pickle.dump(all_data, f)
+        
     return all_data
 
-# --- Route Utama ---
+# Muat data ke memori saat aplikasi start
+indexed_data = build_index()
+
 @app.route("/", methods=["GET", "POST"])
 def index():
-    query = ""
-    results = []
-    labels = []  # Untuk grafik
-    scores = []  # Untuk grafik
+    query = ""; results = []; labels = []; scores = []
+    query_tokens = []; query_tfidf_terms = {}
     
     if request.method == "POST":
         query = request.form.get("query", "")
-        all_rows = load_all_data()
         
-        if len(all_rows) > 0 and query.strip() != "":
-            # Ekstrak konten dan filename
-            docs_content = [preprocess(r["content"]) for r in all_rows]
-            filenames = [r["filename"] for r in all_rows]
+        if indexed_data and query.strip():
+            # Langsung ambil teks bersih dari memori
+            docs_clean = [r["clean_content"] for r in indexed_data]
             
-            # --- Proses IR: TF-IDF ---
             vectorizer = TfidfVectorizer()
-            tfidf_matrix = vectorizer.fit_transform(docs_content)
+            tfidf_matrix = vectorizer.fit_transform(docs_clean)
             
-            # Transform query
-            query_processed = preprocess(query)
-            query_vec = vectorizer.transform([query_processed])
+            # Preprocess kueri (cepat karena cuma beberapa kata)
+            query_clean = preprocess(query)
+            query_tokens = query_clean.split()
+            query_vec = vectorizer.transform([query_clean])
             
-            # --- Proses IR: Cosine Similarity ---
+            # Cosine Similarity
             cosine_sim = cosine_similarity(query_vec, tfidf_matrix).flatten()
             
-            # Membangun hasil dengan skor > 0
             for idx, score in enumerate(cosine_sim):
                 if score > 0:
                     results.append({
-                        "filename": filenames[idx],
+                        "filename": indexed_data[idx]["filename"],
                         "score": round(float(score), 4),
-                        "snippet": all_rows[idx]["content"][:160] + "..."
+                        "snippet": indexed_data[idx]["content"][:160].replace('\n', ' ') + "..."
                     })
             
-            # Sorting berdasarkan skor tertinggi (Ranking)
             results = sorted(results, key=lambda x: x["score"], reverse=True)
-            
-            # Menyiapkan data untuk Chart.js (ambil top 5 jika banyak)
             labels = [r['filename'] for r in results[:5]]
             scores = [r['score'] for r in results[:5]]
+            
+            # TF-IDF Term Analysis
+            feature_names = vectorizer.get_feature_names_out()
+            query_array = query_vec.toarray()[0]
+            for word in query_tokens:
+                if word in feature_names:
+                    idx_w = list(feature_names).index(word)
+                    query_tfidf_terms[word] = round(float(query_array[idx_w]), 4)
 
-    return render_template("index.html", 
-                           query=query, 
-                           results=results, 
-                           labels=labels, 
-                           scores=scores)
+    return render_template("index.html", query=query, results=results, 
+                           labels=labels, scores=scores, 
+                           query_tokens=query_tokens, query_tfidf_terms=query_tfidf_terms)
 
-# --- Route Buka Dokumen ---
 @app.route("/document/<filename>")
 def open_document(filename):
-    docs_dir = "documents"
-    file_path = os.path.join(docs_dir, filename)
-    
-    # Cek di folder lokal dahulu
-    if os.path.exists(file_path):
-        return send_from_directory(docs_dir, filename)
-    
-    # Jika tidak ada, cek di database
-    conn = get_db_connection()
-    if conn:
-        cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT content FROM documents WHERE filename = %s", (filename,))
-        row = cursor.fetchone()
-        cursor.close()
-        conn.close()
-        if row:
-            return f"<html><body style='font-family:sans-serif;padding:30px;line-height:1.6'><h1>{filename}</h1><hr><pre style='white-space:pre-wrap'>{row['content']}</pre></body></html>"
-            
-    return "Dokumen tidak ditemukan", 404
+    return send_from_directory(DOCS_DIR, filename)
 
 if __name__ == "__main__":
     app.run(debug=True)

@@ -90,7 +90,7 @@
                 Discover <span class="text-primary italic inline-block hover:rotate-2 transition-transform cursor-default">Knowledge.</span>
             </h1>
             <p class="max-w-2xl mx-auto text-slate-500 dark:text-slate-400 mb-10 text-lg leading-relaxed italic" data-aos="fade-up" data-aos-delay="200">
-                Solusi pencarian dokumen cerdas berbasis Information Retrieval yang mengintegrasikan ekstraksi teks database secara real-time untuk akurasi data.
+                Solusi pencarian dokumen cerdas berbasis Information Retrieval yang mengintegrasikan ekstraksi teks secara real-time untuk akurasi data.
             </p>
             
             <form method="POST" id="searchForm" class="max-w-2xl mx-auto relative group mb-10" data-aos="fade-up" data-aos-delay="400">
@@ -130,7 +130,39 @@
                             <h3 class="font-bold text-2xl italic">Relevancy Bar Analytics</h3>
                             <p class="text-sm text-slate-400">Distribusi skor kemiripan untuk kueri: "{{ query }}"</p>
                         </div>
-                        <canvas id="resultChart" height="120"></canvas>
+                        
+                        <canvas id="resultChart" height="120" class="mb-10"></canvas>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 pt-8 border-t border-slate-100 dark:border-slate-800">
+                            <div class="bg-slate-50 dark:bg-darkBg/50 p-6 rounded-3xl border border-slate-100 dark:border-slate-800">
+                                <div class="flex items-center gap-3 mb-4">
+                                    <div class="p-2 bg-blue-500/10 rounded-lg text-blue-500">
+                                        <i class="fa-solid fa-magnifying-glass"></i>
+                                    </div>
+                                    <h4 class="font-bold text-lg italic">Preprocessing Query</h4>
+                                </div>
+                                <div class="bg-white dark:bg-darkCard p-4 rounded-xl border border-slate-100 dark:border-slate-800">
+                                    <code class="text-sm text-primary font-mono break-words">{{ query_tokens }}</code>
+                                </div>
+                            </div>
+
+                            <div class="bg-slate-50 dark:bg-darkBg/50 p-6 rounded-3xl border border-slate-100 dark:border-slate-800">
+                                <div class="flex items-center gap-3 mb-4">
+                                    <div class="p-2 bg-emerald-500/10 rounded-lg text-emerald-500">
+                                        <i class="fa-solid fa-chart-column"></i>
+                                    </div>
+                                    <h4 class="font-bold text-lg italic">Top TF-IDF Terms (Query)</h4>
+                                </div>
+                                <ul class="space-y-2">
+                                    {% for word, val in query_tfidf_terms.items() %}
+                                    <li class="flex justify-between items-center text-sm bg-white dark:bg-darkCard px-4 py-2 rounded-lg border border-slate-100 dark:border-slate-800">
+                                        <span class="font-bold text-slate-700 dark:text-slate-300">{{ word }}</span>
+                                        <span class="text-primary font-mono">— {{ val }}</span>
+                                    </li>
+                                    {% endfor %}
+                                </ul>
+                            </div>
+                        </div>
                     </div>
                 {% else %}
                     <div class="flex flex-col items-center justify-center py-24 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-[3rem] mb-24" data-aos="zoom-in">
